@@ -688,6 +688,7 @@ static uint32_t clusterSortKey(const ErhaiClusterInfo *c) {
     BOOL rawExt = NO, ext = NO;
     BOOL hasRawExt = regReadBool(batt, CFSTR("AppleRawExternalConnected"), &rawExt);
     BOOL hasExt = regReadBool(batt, CFSTR(kIOPMPSExternalConnectedKey), &ext);
+    out.externalKnown = hasExt;
     out.externalConnected = hasExt ? ext : rawExt;
     out.online = hasRawExt ? rawExt : ext;
     (void)regReadBool(batt, CFSTR(kIOPMPSIsChargingKey), &out.charging);

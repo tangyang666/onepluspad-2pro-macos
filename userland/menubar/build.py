@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
 from project_identity import bundle
 
 APP_CONFIG = {'copyright': ''}
-SOURCES = ('SystemMetrics', 'BootSwitch', 'UpdateChecker', 'MenuBarRenderer', 'StatusPopoverView', 'main')
+SOURCES = ('SystemMetrics', 'ChargeHold', 'BootSwitch', 'UpdateChecker', 'MenuBarRenderer', 'StatusPopoverView', 'main')
 
 
 def build(work):

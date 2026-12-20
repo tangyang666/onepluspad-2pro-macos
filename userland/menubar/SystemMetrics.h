@@ -105,6 +105,7 @@ typedef struct {
     BOOL valid;
     BOOL online;          // AppleRawExternalConnected (fallback: ExternalConnected)
     BOOL externalConnected;
+    BOOL externalKnown;    // ExternalConnected itself was published, not just cable presence.
     BOOL charging;
     BOOL fullyCharged;
     int percent;

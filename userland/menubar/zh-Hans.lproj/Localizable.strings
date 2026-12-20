@@ -53,6 +53,30 @@
 "panel.power.val.battSys" = "电芯 %@%.1f W · 整机 %.1f W";
 "panel.power.val.therm" = "CPU %.0f°C · 限幅 %u%% · %@";
 
+"hold.title" = "旁路供电";
+"hold.help" = "接电后充至 55% 停充，低于 50% 时补电。重新登录仍生效。关闭时恢复原上限，若检测到其他上限则保留该值。";
+"hold.unavailable" = "状态不可用";
+"hold.off" = "按系统设置充电";
+"hold.waitingPower" = "等待接入电源";
+"hold.waitingLimit" = "电量达到 55% 后停充";
+"hold.pending" = "等待确认停充";
+"hold.unconfirmed" = "未确认 · 关闭恢复原上限";
+"hold.restoring" = "原上限尚未确认恢复";
+"hold.paused" = "外部供电 · 已停充";
+"hold.assisted" = "已停充 · 电池 −%lld mA";
+"hold.suspended" = "已请求暂停输入";
+"hold.overridden" = "未检测到 55% 上限";
+"hold.failed" = "设置失败，请重试";
+
+"desktop.title" = "插电桌面模式";
+"desktop.help" = "接电时允许自动熄屏，阻止因闲置进入睡眠。拔线或关闭后恢复系统策略。此开关不阻止合盖或手动睡眠。";
+"desktop.off" = "按系统设置睡眠";
+"desktop.waiting" = "等待接入电源";
+"desktop.active" = "仅熄屏，不自动睡眠";
+"desktop.unavailable" = "状态不可用";
+"desktop.failed" = "启用失败，请重试";
+"desktop.releaseFailed" = "未能解除睡眠限制";
+
 "panel.hw.title" = "硬件与系统";
 "panel.hw.kv.gfx" = "图形显示";
 "panel.hw.kv.ufs" = "屏幕 / 存储";

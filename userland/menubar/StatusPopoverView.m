@@ -888,6 +888,10 @@ static void appendSmoothCurve(CGContextRef ctx, const CGPoint pts[kErhaiSparklin
     ErhaiPillView *_powerBadgePill;
     ErhaiCapsuleBarView *_powerBarView;
     NSTextField *_powerTimeLabel;
+    NSSwitch *_holdSwitch;
+    NSTextField *_holdStatus;
+    NSSwitch *_desktopSwitch;
+    NSTextField *_desktopStatus;
     ErhaiDotView *_thermalDot;
     NSTextField *_thermalLabel;
     ErhaiFlippedView *_powerDetailGroup;
@@ -1048,6 +1052,31 @@ static void appendSmoothCurve(CGContextRef ctx, const CGPoint pts[kErhaiSparklin
         if (s) [s.delegate popoverRequestShowAdminMenuFromView:sender];
     };
     [_headerRow addSubview:_moreBtn];
+}
+
+- (NSSwitch *)addPowerSwitch:(NSString *)title help:(NSString *)help center:(CGFloat)y
+                       action:(SEL)action status:(NSTextField *__strong *)status {
+    NSTextField *label = makeLabel([NSFont systemFontOfSize:12 weight:NSFontWeightMedium],
+                                   [NSColor labelColor], NSTextAlignmentLeft);
+    label.stringValue = title;
+    label.frame = NSMakeRect(12, y - 9, 94, 18);
+    [_powerCard addSubview:label];
+    NSSwitch *toggle = [[NSSwitch alloc] init];
+    toggle.controlSize = NSControlSizeSmall;
+    [toggle sizeToFit];
+    [toggle setFrameOrigin:NSMakePoint(kInnerWidth - 12 - NSWidth(toggle.frame),
+                                       round(y - NSHeight(toggle.frame) / 2))];
+    toggle.target = self;
+    toggle.action = action;
+    toggle.accessibilityLabel = title;
+    toggle.toolTip = label.toolTip = help;
+    toggle.enabled = NO;
+    [_powerCard addSubview:toggle];
+    *status = makeLabel([NSFont monospacedDigitSystemFontOfSize:11 weight:NSFontWeightRegular],
+                        [NSColor secondaryLabelColor], NSTextAlignmentRight);
+    (*status).frame = NSMakeRect(106, y - 8, NSMinX(toggle.frame) - 114, 16);
+    [_powerCard addSubview:*status];
+    return toggle;
 }
 
 - (void)buildDashboardViews {
@@ -1256,7 +1285,13 @@ static void appendSmoothCurve(CGContextRef ctx, const CGPoint pts[kErhaiSparklin
     _thermalLabel.frame = NSMakeRect(182.0, 53.0, 142.0, 16.0);
     [_powerCard addSubview:_thermalLabel];
 
-    _powerDetailGroup = [[ErhaiFlippedView alloc] initWithFrame:NSMakeRect(0, 78.0, kInnerWidth, 58.0)];
+    [_powerCard addSubview:[[ErhaiHairlineView alloc] initWithFrame:NSMakeRect(12, 75, kInnerWidth - 24, 1)]];
+    _holdSwitch = [self addPowerSwitch:LPop(@"hold.title") help:LPop(@"hold.help") center:92
+                                 action:@selector(toggleChargeHold:) status:&_holdStatus];
+    _desktopSwitch = [self addPowerSwitch:LPop(@"desktop.title") help:LPop(@"desktop.help") center:122
+                                    action:@selector(toggleDesktopMode:) status:&_desktopStatus];
+
+    _powerDetailGroup = [[ErhaiFlippedView alloc] initWithFrame:NSMakeRect(0, 138.0, kInnerWidth, 58.0)];
     ErhaiHairlineView *pwrSep = [[ErhaiHairlineView alloc] initWithFrame:NSMakeRect(12.0, 0, kInnerWidth - 24.0, 1.0)];
     [_powerDetailGroup addSubview:pwrSep];
 
@@ -1662,7 +1697,7 @@ static void appendSmoothCurve(CGContextRef ctx, const CGPoint pts[kErhaiSparklin
         _powerCard.hidden = !_prefs.showPanelPower;
         if (_prefs.showPanelPower) {
             if (visibleSections++) y += 8.0;
-            CGFloat pwrH = _expandAllDetails ? 136.0 : 80.0;
+            CGFloat pwrH = _expandAllDetails ? 196.0 : 140.0;
             _powerDetailGroup.hidden = !_expandAllDetails;
             _powerCard.frame = NSMakeRect(0, y, kInnerWidth, pwrH);
             y += pwrH;
@@ -2032,6 +2067,76 @@ static void appendSmoothCurve(CGContextRef ctx, const CGPoint pts[kErhaiSparklin
                            details.lastResetUsbStep & 0x3f];
         _hwKvSysVal.stringValue = [NSString stringWithFormat:@"%@ · %@", _hwKvSysVal.stringValue, reset];
     }
+}
+
+- (void)toggleDesktopMode:(NSSwitch *)sender {
+    [self.delegate popoverSetDesktopMode:sender.state == NSControlStateValueOn];
+}
+
+- (void)updateDesktopMode:(BOOL)requested state:(ErhaiDesktopState)state {
+    _desktopSwitch.state = requested ? NSControlStateValueOn : NSControlStateValueOff;
+    _desktopSwitch.enabled = YES;
+    NSString *text;
+    NSColor *color = [NSColor secondaryLabelColor];
+    switch (state) {
+        case ErhaiDesktopOff: text = LPop(@"desktop.off"); break;
+        case ErhaiDesktopWaiting: text = LPop(@"desktop.waiting"); break;
+        case ErhaiDesktopActive:
+            text = LPop(@"desktop.active");
+            color = [NSColor systemGreenColor];
+            break;
+        case ErhaiDesktopUnavailable: text = LPop(@"desktop.unavailable"); break;
+        case ErhaiDesktopAcquireFailed:
+            text = LPop(@"desktop.failed");
+            color = [NSColor systemRedColor];
+            break;
+        case ErhaiDesktopReleaseFailed:
+            text = LPop(@"desktop.releaseFailed");
+            color = [NSColor systemRedColor];
+            break;
+    }
+    _desktopStatus.stringValue = text;
+    _desktopStatus.textColor = color;
+    _desktopSwitch.accessibilityHelp = text;
+}
+
+- (void)toggleChargeHold:(NSSwitch *)sender {
+    [self.delegate popoverSetChargeHold:sender.state == NSControlStateValueOn];
+}
+
+- (void)updateChargeHold:(ErhaiHoldSample)s {
+    _holdSwitch.state = s.requested ? NSControlStateValueOn : NSControlStateValueOff;
+    _holdSwitch.enabled = s.canChange;
+    NSString *text;
+    NSColor *color = [NSColor secondaryLabelColor];
+    switch (s.state) {
+        case ErhaiHoldUnavailable: text = LPop(@"hold.unavailable"); break;
+        case ErhaiHoldOff: text = LPop(@"hold.off"); break;
+        case ErhaiHoldWaitingPower: text = LPop(@"hold.waitingPower"); break;
+        case ErhaiHoldWaitingLimit: text = LPop(@"hold.waitingLimit"); break;
+        case ErhaiHoldPending: text = LPop(@"hold.pending"); break;
+        case ErhaiHoldUnconfirmed: text = LPop(@"hold.unconfirmed"); break;
+        case ErhaiHoldRestoring: text = LPop(@"hold.restoring"); break;
+        case ErhaiHoldSuspended: text = LPop(@"hold.suspended"); break;
+        case ErhaiHoldPaused:
+            text = LPop(@"hold.paused");
+            color = [NSColor systemGreenColor];
+            break;
+        case ErhaiHoldAssisted:
+            text = [NSString stringWithFormat:LPop(@"hold.assisted"), s.dischargeMa];
+            break;
+        case ErhaiHoldOverridden:
+            text = LPop(@"hold.overridden");
+            color = [NSColor systemOrangeColor];
+            break;
+        case ErhaiHoldFailed:
+            text = LPop(@"hold.failed");
+            color = [NSColor systemRedColor];
+            break;
+    }
+    _holdStatus.stringValue = text;
+    _holdStatus.textColor = color;
+    _holdSwitch.accessibilityHelp = text;
 }
 
 - (void)refreshPowerCardWithPower:(ErhaiPowerSample)power

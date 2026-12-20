@@ -15,6 +15,7 @@ static NSString *const kPrefShowPanelCompute    = @"ShowPanelCompute";
 static NSString *const kPrefShowPanelNetwork    = @"ShowPanelNetwork";
 static NSString *const kPrefShowPanelPower      = @"ShowPanelPower";
 static NSString *const kPrefShowPanelBootSwitch = @"ShowPanelBootSwitch";
+static NSString *const kPrefACDesktopMode        = @"ACDesktopMode";
 static NSString *const kPrefExpandAllDetails    = @"ExpandAllDetails";
 static NSString *const kPrefRefreshIntervalSec  = @"RefreshIntervalSec";
 

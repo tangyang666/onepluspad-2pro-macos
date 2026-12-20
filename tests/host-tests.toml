@@ -913,8 +913,21 @@ needs = ["METAL_SDK"]
 run = '''
 cd userland/menubar
 xcrun clang -isysroot "$METAL_SDK" -Wall -Wextra -Werror -fobjc-arc -mmacosx-version-min=14.0 -I. \
-    tests/popover_test.m StatusPopoverView.m -framework AppKit -framework Foundation \
+    tests/popover_test.m StatusPopoverView.m ChargeHold.m -framework IOKit -framework AppKit -framework Foundation \
     -framework CoreGraphics -framework QuartzCore -o "$OUT/t"
+"$OUT/t"
+'''
+
+[[test]]
+name = "menubar-desktop"
+paths = ["userland/menubar/"]
+needs = ["METAL_SDK"]
+run = '''
+cd userland/menubar
+xcrun clang -isysroot "$METAL_SDK" -Wall -Wextra -Werror -fobjc-arc -fblocks -mmacosx-version-min=14.0 -I. \
+    tests/desktop_test.m BootSwitch.m UpdateChecker.m ChargeHold.m SystemMetrics.m MenuBarRenderer.m StatusPopoverView.m \
+    -framework IOKit -framework AppKit -framework Foundation -framework CoreGraphics -framework QuartzCore \
+    -framework CoreServices -framework ApplicationServices -framework CoreFoundation -o "$OUT/t"
 "$OUT/t"
 '''
 

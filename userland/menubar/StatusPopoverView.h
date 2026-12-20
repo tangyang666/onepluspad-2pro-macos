@@ -3,12 +3,18 @@
 // Dashboard Mode with Progressive Disclosure ("Expand All Parameters") and
 // inline Customize Mode.
 #import <AppKit/AppKit.h>
+#import "ChargeHold.h"
 #import "StatusFormat.h"
 #import "StatusPrefs.h"
 #import "SystemMetrics.h"
 #import "UpdateChecker.h"
 
 NS_ASSUME_NONNULL_BEGIN
+
+typedef NS_ENUM(NSInteger, ErhaiDesktopState) {
+    ErhaiDesktopOff, ErhaiDesktopWaiting, ErhaiDesktopActive, ErhaiDesktopUnavailable,
+    ErhaiDesktopAcquireFailed, ErhaiDesktopReleaseFailed,
+};
 
 @class ErhaiStatusPopoverController;
 
@@ -20,6 +26,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)popoverRequestShowAdminMenuFromView:(NSView *)anchorView;
 - (void)popoverRequestSwitchOS:(NSString *)target;
 - (void)popoverRequestCancelPendingSwitch;
+- (void)popoverSetChargeHold:(BOOL)requested;
+- (void)popoverSetDesktopMode:(BOOL)requested;
 @end
 
 @interface ErhaiStatusPopoverController : NSViewController
@@ -35,6 +43,8 @@ NS_ASSUME_NONNULL_BEGIN
                              prefs:(ErhaiStatusPrefs)prefs;
 
 - (void)setPrefs:(ErhaiStatusPrefs)prefs;
+- (void)updateChargeHold:(ErhaiHoldSample)sample;
+- (void)updateDesktopMode:(BOOL)requested state:(ErhaiDesktopState)state;
 
 - (void)updateWithCpu:(ErhaiCpuSample)cpu
          cpuSparkline:(const double *)cpuHistory

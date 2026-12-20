@@ -5,6 +5,7 @@
 // ErhaiBootMailbox, checks GitHub Releases for updates, and shows notices.
 #import <AppKit/AppKit.h>
 #import <IOKit/ps/IOPowerSources.h>
+#import <IOKit/pwr_mgt/IOPMLib.h>
 #import <QuartzCore/QuartzCore.h>
 #import "BootSwitch.h"
 #import "MenuBarRenderer.h"
@@ -148,6 +149,7 @@ static void *kAppearanceKVOContext = &kAppearanceKVOContext;
 
 @implementation ErhaiStatusApp {
     ErhaiMetricsCollector *_metrics;
+    ErhaiChargeHold *_chargeHold;
     ErhaiMenuBarRenderer *_barRenderer;
     ErhaiStatusPopoverController *_popoverController;
     ErhaiUpdateController *_updater;
@@ -186,6 +188,9 @@ static void *kAppearanceKVOContext = &kAppearanceKVOContext;
     double _idleTimerInterval;
     NSTimer *_popoverTimer;
     CFRunLoopSourceRef _limitedPowerSource;
+    IOPMAssertionID _desktopAssertion;
+    BOOL _desktopRequested;
+    ErhaiDesktopState _desktopState;
 
     NSMenuItem *_updateMenuItem;
     NSMenuItem *_changelogMenuItem;
@@ -199,6 +204,7 @@ static void *kAppearanceKVOContext = &kAppearanceKVOContext;
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
     [defaults registerDefaults:defaultPrefsDictionary()];
     _prefs = loadStatusPrefs(defaults);
+    _desktopRequested = [defaults boolForKey:kPrefACDesktopMode];
 
     // Read actual console/display sleep state: launchd may start the agent while screens are asleep.
     NSDictionary *session = CFBridgingRelease(CGSessionCopyCurrentDictionary());
@@ -206,6 +212,8 @@ static void *kAppearanceKVOContext = &kAppearanceKVOContext;
     _screenAsleep = CGDisplayIsAsleep(CGMainDisplayID());
 
     _metrics = [[ErhaiMetricsCollector alloc] init];
+    _chargeHold = [[ErhaiChargeHold alloc] initWithDefaults:defaults];
+    [_chargeHold start];
     _barRenderer = [[ErhaiMenuBarRenderer alloc] init];
     _appVersion = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"0.0.0";
     _commitShort = readInstalledCommit();
@@ -268,7 +276,9 @@ static void *kAppearanceKVOContext = &kAppearanceKVOContext;
 
 - (void)applicationWillTerminate:(NSNotification *)notification {
     (void)notification;
-    [self stopAllTimersAndPowerSources];
+    [self stopAllTimers];
+    [self detachLimitedPowerSource];
+    [self releaseDesktopAssertion];
     if (_observedButton) {
         [_observedButton removeObserver:self forKeyPath:@"effectiveAppearance" context:kAppearanceKVOContext];
         _observedButton = nil;
@@ -441,6 +451,10 @@ static void *kAppearanceKVOContext = &kAppearanceKVOContext;
 }
 
 - (void)refreshPopoverTelemetry {
+    if (_prefs.showPanelPower) {
+        [_popoverController updateChargeHold:[_chargeHold sample]];
+        [_popoverController updateDesktopMode:_desktopRequested state:_desktopState];
+    }
     [_popoverController updateWithCpu:_cpu
                          cpuSparkline:_cpuHistory
                              cpuCount:_cpuHistoryCount
@@ -509,7 +523,45 @@ static void *kAppearanceKVOContext = &kAppearanceKVOContext;
     _limitedPowerSource = NULL;
 }
 
-- (void)stopAllTimersAndPowerSources {
+- (void)releaseDesktopAssertion {
+    if (_desktopAssertion == kIOPMNullAssertionID) return;
+    if (IOPMAssertionRelease(_desktopAssertion) == kIOReturnSuccess) {
+        _desktopAssertion = kIOPMNullAssertionID;
+    } else {
+        _desktopState = ErhaiDesktopReleaseFailed;
+    }
+}
+
+- (ErhaiDesktopState)desktopStateOnConsole {
+    ErhaiPowerSample power = [_metrics readPowerFull:NO];
+    if (!power.externalKnown) return ErhaiDesktopUnavailable;
+    if (!power.externalConnected) return ErhaiDesktopWaiting;
+    if (_desktopAssertion == kIOPMNullAssertionID) {
+        IOPMAssertionID token = kIOPMNullAssertionID;
+        IOReturn result = IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleSystemSleep,
+            kIOPMAssertionLevelOn, CFSTR("ErhaiStatus AC desktop mode"), &token);
+        if (result != kIOReturnSuccess || token == kIOPMNullAssertionID) return ErhaiDesktopAcquireFailed;
+        _desktopAssertion = token;
+    }
+    return ErhaiDesktopActive;
+}
+
+- (void)updatePowerMonitoring {
+    BOOL watch = _desktopRequested && _sessionActive;
+    if (watch) {
+        NSDictionary *session = CFBridgingRelease(CGSessionCopyCurrentDictionary());
+        watch = [session[(__bridge NSString *)kCGSessionOnConsoleKey] boolValue];
+    }
+    // Register before reading power. A cable change while the display is dark must still release the assertion.
+    if (watch || ![self isSuspended]) [self attachLimitedPowerSource];
+    else [self detachLimitedPowerSource];
+
+    _desktopState = _desktopRequested ? ErhaiDesktopUnavailable : ErhaiDesktopOff;
+    if (watch && _limitedPowerSource) _desktopState = [self desktopStateOnConsole];
+    if (_desktopState != ErhaiDesktopActive) [self releaseDesktopAssertion];
+}
+
+- (void)stopAllTimers {
     [_launchOpenTimer invalidate];
     _launchOpenTimer = nil;
     [_idleTimer invalidate];
@@ -517,19 +569,17 @@ static void *kAppearanceKVOContext = &kAppearanceKVOContext;
     _idleTimerInterval = 0.0;
     [_popoverTimer invalidate];
     _popoverTimer = nil;
-    [self detachLimitedPowerSource];
 }
 
 - (void)updateActiveSubscriptions {
+    [self updatePowerMonitoring];
     if ([self isSuspended]) {
         if (self.popover.shown) {
             [self.popover performClose:nil];
         }
-        [self stopAllTimersAndPowerSources];
+        [self stopAllTimers];
         return;
     }
-
-    [self attachLimitedPowerSource];
 
     if (_popoverOpen) {
         [_idleTimer invalidate];
@@ -587,7 +637,10 @@ static void *kAppearanceKVOContext = &kAppearanceKVOContext;
 - (void)onSessionBecome:(NSNotification *)n { (void)n; _sessionActive = YES; [self resumeAfterWake]; }
 
 - (void)resumeAfterWake {
-    if ([self isSuspended]) return;
+    if ([self isSuspended]) {
+        [self updatePowerMonitoring];
+        return;
+    }
     _power = [_metrics readPowerFull:_popoverOpen];
     _cpu = [_metrics sampleCpu];
     _mem = [_metrics sampleMemory];
@@ -621,7 +674,10 @@ static void *kAppearanceKVOContext = &kAppearanceKVOContext;
 }
 
 - (void)handleLimitedPowerEvent {
-    if ([self isSuspended]) return;
+    if ([self isSuspended]) {
+        [self updatePowerMonitoring];
+        return;
+    }
     _power = [_metrics readPowerFull:_popoverOpen];
     [self updateActiveSubscriptions];
     [self updateStatusBarImage];
@@ -746,10 +802,10 @@ static void *kAppearanceKVOContext = &kAppearanceKVOContext;
     [self pushNetSparklineSample];
 
     [self updateStatusBarImage];
+    [self updateActiveSubscriptions];
     [self refreshPopoverTelemetry];
     [self refreshPopoverBootSwitch];
     [self refreshUpdateState];
-    [self updateActiveSubscriptions];
 
     [_updater checkIfDue];
 }
@@ -765,6 +821,18 @@ static void *kAppearanceKVOContext = &kAppearanceKVOContext;
 }
 
 #pragma mark - ErhaiStatusPopoverDelegate & Admin Actions
+
+- (void)popoverSetDesktopMode:(BOOL)requested {
+    _desktopRequested = requested;
+    [[NSUserDefaults standardUserDefaults] setBool:requested forKey:kPrefACDesktopMode];
+    [self updatePowerMonitoring];
+    [_popoverController updateDesktopMode:_desktopRequested state:_desktopState];
+}
+
+- (void)popoverSetChargeHold:(BOOL)requested {
+    [_chargeHold setRequested:requested];
+    [_popoverController updateChargeHold:[_chargeHold sample]];
+}
 
 - (void)applyUpdatedPrefs:(ErhaiStatusPrefs)prefs {
     _prefs = prefs;

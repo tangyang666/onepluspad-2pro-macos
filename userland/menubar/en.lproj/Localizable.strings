@@ -53,6 +53,30 @@
 "panel.power.val.battSys" = "Batt %@%.1f W · Sys %.1f W";
 "panel.power.val.therm" = "CPU %.0f°C · Cap %u%% · %@";
 
+"hold.title" = "Bypass power";
+"hold.help" = "On external power, charging pauses at 55% and resumes below 50%. Stays on across logins. Turning off restores the old limit unless another limit is detected.";
+"hold.unavailable" = "Status unavailable";
+"hold.off" = "System settings";
+"hold.waitingPower" = "Waiting for power";
+"hold.waitingLimit" = "Pauses at 55%";
+"hold.pending" = "Awaiting charge pause";
+"hold.unconfirmed" = "Unconfirmed · Off restores";
+"hold.restoring" = "Restore unconfirmed";
+"hold.paused" = "On AC · Charging paused";
+"hold.assisted" = "Paused · Battery −%lld mA";
+"hold.suspended" = "Input pause requested";
+"hold.overridden" = "55% limit not detected";
+"hold.failed" = "Couldn’t apply · Retry";
+
+"desktop.title" = "Desktop mode";
+"desktop.help" = "On AC, prevent idle system sleep and allow the display to turn off. Unplug or turn off to follow system settings. This switch does not block lid or manual sleep.";
+"desktop.off" = "System sleep settings";
+"desktop.waiting" = "Waiting for AC";
+"desktop.active" = "System stays awake";
+"desktop.unavailable" = "Status unavailable";
+"desktop.failed" = "Could not activate";
+"desktop.releaseFailed" = "Release failed";
+
 "panel.hw.title" = "Hardware & System";
 "panel.hw.kv.gfx" = "GPU & Display";
 "panel.hw.kv.ufs" = "Backlight / Data";
