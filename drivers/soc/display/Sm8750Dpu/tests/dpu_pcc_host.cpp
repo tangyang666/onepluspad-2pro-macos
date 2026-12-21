@@ -323,6 +323,105 @@ static void testNightShift()
   CHECK(!updateNightShift(io, incomplete, wanted, last, true).attempted);
 }
 
+static void testNightShiftQuadLm()
+{
+  const uint64_t warm[9] = {s3132(1), s3132(0.125), 0, s3132(-0.25), s3132(0.75), 0, 0, 0, s3132(0.5)};
+  const uint64_t unity[9] = {s3132(1), 0, 0, 0, s3132(1), 0, 0, 0, s3132(1)};
+  const uint64_t blank[9] = {};
+
+  // 4-LM quad-pipe panel path (LM0+LM1+LM2+LM3 -> DSPP0..DSPP3, mask 0xf).
+  model::Dpu io;
+  io.regs[ctlReg(0, kCtlLayerActive)] = 0xf;
+  const LivePath path = readPath(io);
+  CHECK(path.ok && path.lms == 0xf && path.dspps == 0xf);
+
+  // Distinct bypassed residues across all four DSPPs must survive capture and neutral restore.
+  for (unsigned d = 0; d < kDsppCount; ++d)
+    io.pccActive[d][4] = io.pccShadow[d][4] = 0x1111u * (d + 1);
+
+  // Non-zero constant offset in a bypassed high DSPP (DSPP3) must refuse capture without mutating an existing baseline.
+  io.pccActive[3][2] = io.pccShadow[3][2] = 0x42;
+  PanelPcc base;
+  base.dspps = 0x3;
+  base.dspp[0].enabled = true;
+  base.dspp[0].words.w[0][0] = 0x7777;
+  const PanelPcc sentinel = base;
+  CHECK(!capturePanelPcc(io, path, base) && same(base, sentinel));
+  io.pccActive[3][2] = io.pccShadow[3][2] = 0;
+
+  // An active LM without a DSPP (LM4..LM7, e.g. 0x1f -> dspps 0xf != lms 0x1f) must be refused without mutating base.
+  {
+    model::Dpu partial = io;
+    partial.regs[ctlReg(0, kCtlLayerActive)] = 0x1f;
+    const LivePath partialPath = readPath(partial);
+    CHECK(partialPath.ok && partialPath.lms == 0x1f && partialPath.dspps == 0xf);
+    CHECK(!capturePanelPcc(partial, partialPath, base) && same(base, sentinel));
+  }
+
+  CHECK(capturePanelPcc(io, path, base));
+  PanelPcc last = base;
+
+  NightShift state;
+  CHECK(state.setMatrix(unity) == NightShift::Input::accepted && state.neutral());
+  CHECK(state.setMatrix(warm) == NightShift::Input::accepted && !state.neutral());
+  PanelPcc wanted = nightShiftPrograms(base, state);
+  const NightShiftApply first = updateNightShift(io, path, wanted, last, false);
+  CHECK(first.attempted && first.result.ok && first.result.dspps == 0xf && io.refused.empty());
+  for (unsigned d = 0; d < kDsppCount; ++d) {
+    CHECK(io.storesTo(ctlReg(0, kCtlDspp0Flush + 4 * d)) == 1);
+    const uint32_t *pcc = io.pccActive[d];
+    CHECK(pcc[0] == 1 && pcc[4] == 0x8000 && pcc[7] == 0x1000);
+    CHECK(pcc[5] == 0x3e000 && pcc[8] == 0x6000 && pcc[12] == 0x4000);
+  }
+
+  // Deduplication must detect changes that affect only high DSPPs (DSPP2/DSPP3).
+  PanelPcc highOnly = wanted;
+  highOnly.dspp[3].words.w[2][2] = 0x3000;
+  CHECK(!same(highOnly, last));
+  const NightShiftApply highUpdate = updateNightShift(io, path, highOnly, last, false);
+  CHECK(highUpdate.attempted && highUpdate.result.ok && io.pccActive[3][12] == 0x3000);
+
+  // Topology mismatch between two individually valid paths (0xf -> 0x3 via real readPath) writes nothing.
+  {
+    model::Dpu dual = io;
+    dual.regs[ctlReg(0, kCtlLayerActive)] = 0x3;
+    const LivePath dualPath = readPath(dual);
+    CHECK(dualPath.ok && dualPath.lms == 0x3 && dualPath.dspps == 0x3);
+    const size_t storesBefore = dual.stores.size();
+    CHECK(!updateNightShift(dual, dualPath, wanted, last, true).attempted);
+    CHECK(dual.stores.size() == storesBefore);
+  }
+
+  // Dropped store on DSPP3 must fail readback and restore all four DSPPs to the previous programmed state.
+  PanelPcc next = highOnly;
+  for (unsigned d = 0; d < kDsppCount; ++d) next.dspp[d].words.w[2][2] = 0x5000;
+  io.dropStore = pccReg(3, 0x30);
+  io.dropValue = 0x5000;
+  io.dropCount = 1;
+  const NightShiftApply fail = updateNightShift(io, path, next, last, false);
+  CHECK(fail.attempted && !fail.result.ok && fail.restored && same(last, highOnly));
+  CHECK(io.pccActive[0][12] == 0x4000 && io.pccActive[1][12] == 0x4000 && io.pccActive[2][12] == 0x4000 &&
+        io.pccActive[3][12] == 0x3000);
+
+  // Brightness correction, blanking, wake/mode replay across all four DSPPs, and neutral restore.
+  state.setCorrection(kOne / 2);
+  wanted = nightShiftPrograms(base, state);
+  CHECK(updateNightShift(io, path, wanted, last, false).result.ok);
+  for (unsigned d = 0; d < kDsppCount; ++d)
+    CHECK(io.pccActive[d][4] == 0x4000 && io.pccActive[d][5] == 0x3f000 && io.pccActive[d][12] == 0x2000);
+
+  CHECK(state.setMatrix(blank) == NightShift::Input::blank);
+  for (unsigned d = 0; d < kDsppCount; ++d) io.pccShadow[d][0] = io.pccActive[d][0] = 0;
+  CHECK(updateNightShift(io, path, nightShiftPrograms(base, state), last, true).result.ok);
+  for (unsigned d = 0; d < kDsppCount; ++d)
+    CHECK(io.pccActive[d][0] == 1 && io.pccActive[d][12] == 0x2000);
+
+  CHECK(state.setMatrix(unity) == NightShift::Input::accepted && state.neutral());
+  CHECK(updateNightShift(io, path, nightShiftPrograms(base, state), last, false).result.ok && same(last, base));
+  for (unsigned d = 0; d < kDsppCount; ++d)
+    CHECK(io.pccActive[d][0] == 0 && io.pccActive[d][4] == 0x1111u * (d + 1));
+}
+
 static void testNightShiftRegisterWords()
 {
   // y12q qual2. #1 has seven intact S31.32 words. The last two use the exact
@@ -596,6 +695,7 @@ int main(int argc, char **argv)
   testWords();
   testApply();
   testNightShift();
+  testNightShiftQuadLm();
   testNightShiftRegisterWords();
   testNightShiftBootReference(argc == 2 ? argv[1] : nullptr);
   testState();

@@ -6,7 +6,11 @@
 
 namespace sm8750dpu::pcc {
 
-constexpr unsigned kPanelDspps = 0x3;
+// SM8750 DPU 12.0 wires LM0..3 to DSPP0..3 and leaves LM4..7 without a DSPP
+// (linux-sm8750 erhai-v1.0.2 dpu_12_0_sm8750.h:142-224). Unlike Linux dpu_crtc.c:894-912,
+// which skips mixers without a DSPP, require every active LM on the panel path to have one
+// so Night Shift never tints only part of the panel.
+inline bool validPanelDspps(const LivePath &p) { return p.ok && p.dspps != 0 && p.dspps == p.lms; }
 
 class NightShift {
  public:
@@ -92,12 +96,15 @@ class NightShift {
 };
 
 struct PanelPcc {
+  unsigned dspps = 0;
   Program dspp[kDsppCount]{};
 };
 
 inline bool same(const PanelPcc &a, const PanelPcc &b)
 {
-  for (unsigned d = 0; d < 2; ++d) {
+  if (a.dspps != b.dspps) return false;
+  for (unsigned d = 0; d < kDsppCount; ++d) {
+    if (!((a.dspps >> d) & 1u)) continue;
     if (a.dspp[d].enabled != b.dspp[d].enabled) return false;
     for (unsigned o = 0; o < 3; ++o)
       for (unsigned i = 0; i < 3; ++i)
@@ -109,9 +116,12 @@ inline bool same(const PanelPcc &a, const PanelPcc &b)
 template <class Io>
 bool capturePanelPcc(Io &io, const LivePath &p, PanelPcc &base)
 {
-  if (!p.ok || p.dspps != kPanelDspps) return false;
-  for (unsigned d = 0; d < 2; ++d) {
-    Program &program = base.dspp[d];
+  if (!validPanelDspps(p)) return false;
+  PanelPcc captured{};
+  captured.dspps = p.dspps;
+  for (unsigned d = 0; d < kDsppCount; ++d) {
+    if (!((p.dspps >> d) & 1u)) continue;
+    Program &program = captured.dspp[d];
     program.enabled = io.rd(pccReg(d, 0)) & 1u;
     // Enabling PCC could activate offsets left in a bypassed block.
     if (!program.enabled && (io.rd(pccReg(d, 4)) || io.rd(pccReg(d, 8)) || io.rd(pccReg(d, 12)))) return false;
@@ -119,14 +129,17 @@ bool capturePanelPcc(Io &io, const LivePath &p, PanelPcc &base)
       for (unsigned i = 0; i < 3; ++i)
         program.words.w[o][i] = io.rd(pccReg(d, kPccCoef[o][i])) & kPccWordMask;
   }
+  base = captured;
   return true;
 }
 
 inline PanelPcc nightShiftPrograms(const PanelPcc &base, const NightShift &state)
 {
   if (state.neutral()) return base;
-  PanelPcc result;
-  for (unsigned d = 0; d < 2; ++d) {
+  PanelPcc result{};
+  result.dspps = base.dspps;
+  for (unsigned d = 0; d < kDsppCount; ++d) {
+    if (!((base.dspps >> d) & 1u)) continue;
     Matrix baseMatrix = identity();
     if (base.dspp[d].enabled) {
       for (unsigned o = 0; o < 3; ++o)
@@ -147,7 +160,7 @@ template <class Io>
 NightShiftApply updateNightShift(Io &io, const LivePath &path, const PanelPcc &wanted, PanelPcc &last, bool replay)
 {
   NightShiftApply update;
-  if (!path.ok || path.dspps != kPanelDspps || (!replay && same(wanted, last))) return update;
+  if (!validPanelDspps(path) || path.dspps != wanted.dspps || (!replay && same(wanted, last))) return update;
   update.attempted = true;
   update.result = applyPrograms(io, path, wanted.dspp);
   if (update.result.ok) last = wanted;

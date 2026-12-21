@@ -1987,15 +1987,8 @@ IOReturn NativeGopDisplay::do_power_state_change_gated()
         __atomic_store_n(&fCalibratedPeriodAbs, 0ull, __ATOMIC_RELEASE);
         fLastVsyncNotifyAbs = 0;
     }
-    // y12m merge (M4 + M5): with sm8750-dpu-panel=1 the copy worker hands the transition to Sm8750Dpu synchronously (setPanelPower,
-    // M5a), and Sm8750Dpu replays Night Shift inside that wake; Night Shift alone keeps M4's notify from this gate
-    if (!fDpuPanel && fDpuNightShift) {   // PCC replay only (Sm8750Dpu's thread)
-        IOService *dpu = dpuService(true);
-        if (dpu)
-            dpu->callPlatformFunction("Sm8750DpuPanel", false, reinterpret_cast<void *>(uintptr_t(on)), nullptr, nullptr, nullptr);
-        else
-            GOPLOG("display %s: no Sm8750Dpu service (Night Shift needs sm8750-dpu>=1)\n", on ? "on" : "off");
-    }
+    // With sm8750-dpu-panel=1 the copy worker hands transitions to Sm8750Dpu synchronously (setPanelPower); without it,
+    // Sm8750Dpu tracks display power and replays Night Shift from publishDisplayPower() via Sm8750DisplayFollow.
     powerstate_notify(true, on);
     if (on && !fDpuPanel && (fVblStopped || fVblIdle))
         swap_begin_gated();
