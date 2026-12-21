@@ -61,6 +61,8 @@ struct OSString final : OSObject {
   static OSString *withCString(const char *c) { return new OSString(c); }
   bool isEqualTo(const char *c) const { return c && s == c; }
 };
+struct OSDictionary final : OSObject {};
+#define OSSafeReleaseNULL(obj) do { if (obj) { (obj)->release(); (obj) = nullptr; } } while (0)
 template <class T> T *OSDynamicCast(const OSObject *) { return nullptr; }
 template <> inline OSBoolean *OSDynamicCast<OSBoolean>(const OSObject *o) {
   return (o == kOSBooleanTrue || o == kOSBooleanFalse) ? const_cast<OSBoolean *>(static_cast<const OSBoolean *>(o)) : nullptr;
@@ -85,8 +87,8 @@ struct IOService : OSObject {
   IOReturn callPlatformFunction(const char *, bool, void *, void *, void *, void *) { return 0; }
   static IOService *getPlatform() { static IOService p; return &p; }
   static IOService *getPMRootDomain() { return nullptr; }
-  static void *serviceMatching(const char *) { return nullptr; }
-  static IOService *copyMatchingService(void *) { return nullptr; }
+  static OSDictionary *serviceMatching(const char *) { return nullptr; }
+  static IOService *copyMatchingService(OSDictionary *) { return nullptr; }
 };
 #define OSDynamicCast(cls, obj) OSDynamicCast<cls>(static_cast<const OSObject *>(obj))
 inline bool PE_parse_boot_argn(const char *, void *, int) { return false; }
