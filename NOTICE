@@ -336,6 +336,13 @@ ErhaiStatus
   URL and hash in pins/erhaistatus.lock.toml and re-signs the app to add the
   Accessibility entitlement; the app is otherwise unchanged.
 
+ErhaiTouchKeyboard (optional RAM trial)
+  tools/try-touch-keyboard uses the signed desktop palette released by
+  tangyang666/ErhaiTouchKeyboard at the URL and SHA-256 in
+  pins/erhaitouchkeyboard.lock.toml (BSD-2-Clause-Patent). The app includes
+  notices for GuangYiDing and OPPO Pad Mini contributors, dudu-cyan and
+  OnePlus Pad macOS contributors in Contents/Resources/Licenses.
+
 WCN7860 Wi-Fi and macOS network services
   lenzhang/UniXNU-xiaomipad8pro (Leo Zhang), BSD-2-Clause-Patent:
   drivers/soc/wifi holds the WCN7860 driver promoted from

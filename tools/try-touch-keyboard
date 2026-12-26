@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+"""Make a private RAM-only boot image with the pinned Liquid Glass desktop keyboard.
+
+Use the complete Linux tools/build bundle output matching the installed system
+(or desktop --esp --persistent-data and stage0 in the same directory). Keep a
+hardware keyboard handy. Follow docs/BUILD.en.md, Temporary boot of a build.
+Never flash or share the image. Reboot restores the installed boot path; normal
+changes to files and settings persist. This command never accesses the tablet.
+"""
+import argparse
+import json
+import os
+from pathlib import Path
+import plistlib
+import runpy
+import stat
+import struct
+import sys
+import tempfile
+import tomllib
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'tools/build-support'))
+import desktop
+import tablet
+import utilities
+import volumes as volume_tools
+import apfs_vm
+import trust_gate
+
+OSK = runpy.run_path(str(ROOT / 'userland/osk/build.py'))
+PIN = tomllib.loads((ROOT / 'pins/erhaitouchkeyboard.lock.toml').read_text())['erhaitouchkeyboard']
+HOOK = runpy.run_path(str(ROOT / 'tools/boot-hook.py'))
+stage_file = runpy.run_path(str(ROOT / 'tools/build'))['stage_file']
+APP = 'opt/erhai/Applications/' + Path(OSK['APP']).name + '/'
+PROGRAM = 'Contents/MacOS/' + OSK['NAME']
+EXECUTABLE = '/image/Project/' + APP + PROGRAM
+STOCK = {p[len(OSK['APP']) + 1:] for p in utilities.REQUIRED_RELEASE if p.startswith(OSK['APP'] + '/')}
+LICENSES = {'Contents/Resources/Licenses/' + p for p in (
+    'LICENSE', 'NOTICE', 'Mini/LICENSE', 'Mini/NOTICE', 'Mini/THIRD_PARTY_NOTICES.md', 'OnePlusPad/LICENSE')}
+
+
+def trial_recipe(profile, inputs, work):
+    """Keep the Data link and Project mount list; stage only the replacement bundle."""
+    original = tomllib.loads(profile.read_text())
+    files = [f for f in original['file'] if f['volume'] == 'Project']
+    paths = [f['path'] for f in files]
+    old = {f['path'][len(APP):]: f for f in files if f['path'].startswith(APP)}
+    links = [f.get('link') for f in original['file'] if f['volume'] == 'Data' and f['path'] == OSK['APP']]
+    if len(paths) != len(set(paths)) or old.keys() != STOCK or links != ['/' + APP.rstrip('/')]:
+        raise ValueError('Expected the stock Project palette and its Data link')
+    info = 'Contents/Info.plist'
+    stock = plistlib.loads(Path(old[info]['source']).read_bytes())
+    archive = work / PIN['filename']
+    stage_file(PIN, inputs, archive)
+    prefix = Path(OSK['APP']).name + '/'
+    names = sorted(STOCK | LICENSES)
+    with zipfile.ZipFile(archive) as package:
+        if sorted(package.namelist()) != [prefix + p for p in names]:
+            raise ValueError('Unexpected keyboard archive contents')
+        new = plistlib.loads(package.read(prefix + info))
+        keys = ('CFBundleIdentifier', 'CFBundleExecutable', 'InputMethodType', 'InputMethodConnectionName',
+                'InputMethodServerControllerClass', 'ComponentInvisibleInSystemUI', 'LSUIElement')
+        if new['CFBundleVersion'] != PIN['version'] or any(new[k] != stock[k] for k in keys):
+            raise ValueError('Keyboard version or input method identity mismatch')
+        files = [f for f in files if not f['path'].startswith(APP)]
+        for name in names:
+            entry = package.getinfo(prefix + name)
+            if not stat.S_ISREG(entry.external_attr >> 16):
+                raise ValueError(f'Not a regular file: {name}')
+            source = work / entry.filename
+            source.parent.mkdir(parents=True, exist_ok=True)
+            source.write_bytes(package.read(entry))
+            files.append(dict(path=APP + name, source=str(source), volume='Project',
+                              mode=0o755 if name == PROGRAM else 0o644))
+    lines = ['project_mounts = ' + json.dumps(original['project_mounts'])]
+    for item in files:
+        lines.append('\n[[file]]')
+        lines.extend(f'{json.dumps(k)} = {json.dumps(v, ensure_ascii=False)}' for k, v in item.items())
+    recipe = work / 'project.toml'
+    recipe.write_text('\n'.join(lines) + '\n')
+    return recipe
+
+
+def check_replacement(before, after):
+    """The rescan may change one executable's CodeDirectory and nothing else."""
+    def index(records):
+        result = {(r['path'], r['cpu'], r['subtype']): r for r in records}
+        if len(result) != len(records):
+            raise ValueError('Duplicate Mach-O slice')
+        return result
+
+    expected = index(before)
+    targets = [key for key in expected if key[0] == EXECUTABLE]
+    if len(targets) != 1 or expected[targets[0]]['cdhash'] == PIN['cdhash']:
+        raise ValueError('Expected one stock keyboard executable')
+    key, = targets
+    expected[key] = dict(expected[key], cdhash=PIN['cdhash'])
+    if index(after) != expected:
+        raise ValueError('Expected only the pinned keyboard to change in the inventory')
+
+
+def assemble(build, inputs, work):
+    directory = build / 'desktop'
+    volumes = directory / 'volumes'
+    root, seed, project = (volumes / p for p in ('disk.img', 'scratch-disk.img', 'scratch-project.img'))
+    profile, bundle = directory / 'desktop.toml', build / 'BOOT.BIN'
+    stage, loader, manager = (build / p for p in ('stage0.bin', 'boot-esp-persistent.img', 'UniXNU.efi'))
+    for path in (stage, loader, manager, root, seed, project, profile, bundle):
+        if not path.is_file() or not path.stat().st_size:
+            raise ValueError(f'Missing build input: {path}')
+    inventory = json.loads((volumes / 'inventory.json').read_text())
+    system = volumes / 'root-inventory.json'
+    cached = json.loads(system.read_text())
+    records = inventory['records']
+    if not trust_gate.root_matches(cached, root) or cached['records'] != [
+            r for r in records if not r['path'].startswith('/image/Project/')]:
+        raise ValueError('Root inventory does not match the build')
+    stamp = (directory / 'project-recipe.sha256').read_text().strip()
+    if desktop._recipe_volume_digests(profile)['Project'] != stamp:
+        raise ValueError('Project sources changed since the build')
+    apple = (volumes / 'apple.trustcache').read_bytes()
+    fields = trust_gate.payload(bundle)
+    with bundle.open('rb') as stream:
+        header = bytearray(stream.read(HOOK['BUNDLE_HEADER']))
+    if (not trust_gate.gate(inventory, root, seed, [bundle], project)
+            or fields[3] != trust_gate.make_trust(records, apple)
+            or bundle.stat().st_size != HOOK['BUNDLE_HEADER'] + sum(map(len, fields))):
+        raise ValueError('BOOT.BIN does not match the build inventory')
+
+    recipe = trial_recipe(profile, inputs, work)
+    prebuilt = build / 'prebuilt-host-tools'
+    if prebuilt.is_dir():
+        os.environ['APFS_PREBUILT_DIR'] = str(prebuilt)
+    lock = tomllib.loads((ROOT / 'pins/image-tools.lock.toml').read_text())
+    for name in ('apfsprogs', 'linux-apfs-rw'):
+        pin = lock[name]
+        archive = inputs / (name + '-' + pin['commit'][:8] + '.tar.gz')
+        if archive.is_file():
+            os.environ[pin['archive_env']] = str(archive)
+    os.environ['APFS_GUEST_ROOT'] = str(volume_tools.prepare_guest(
+        work, inputs, lock['guest'], need_headers=not prebuilt.is_dir()))
+    tools = apfs_vm.Tools(work)
+    trial = tablet.project_image(tools, recipe, work)
+    scanned = trust_gate.scan(root, seed, work, trust_gate.prepare_scanner(work), root_inventory=system,
+                              project_image=trial, tools=tools)
+    if scanned['seed_sha256'] != inventory['seed_sha256'] or scanned['root_stat'] != inventory['root_stat']:
+        raise ValueError('System disk or seed changed during assembly')
+    check_replacement(records, scanned['records'])
+    fields[2] = seed.read_bytes() + trial.read_bytes()
+    fields[3] = trust_gate.make_trust(scanned['records'], apple)
+    payload, image = work / 'BOOT.BIN', work / 'trial.img'
+    # Update the sizes in struct boot_bundle (boot/darwin/Handoff.h), preserving the command verbatim.
+    struct.pack_into('<4I', header, 0, *map(len, fields))
+    payload.write_bytes(b''.join([header, *fields]))
+    HOOK['hook_boot_image'](no_android=True, stage0_path=stage, uefi_path=loader, bundle_path=payload,
+                            manager_path=manager, output_path=image)
+    if trust_gate.payload(image) != fields or not trust_gate.gate(scanned, root, seed, [image], trial):
+        raise ValueError('RAM image failed the final inventory check')
+    return image
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--build', type=Path, required=True, help='matching tools/build output')
+    parser.add_argument('--inputs', type=Path, required=True, help='tools/build input cache')
+    parser.add_argument('--output', type=Path, required=True, help='new private RAM image outside the checkout and build')
+    args = parser.parse_args()
+    output, build, inputs = args.output.absolute(), args.build.resolve(), args.inputs.resolve()
+    if os.path.lexists(output) or any(output.resolve().is_relative_to(p) for p in (ROOT, build, inputs)):
+        parser.error('Choose a new output file outside the checkout, build and input cache')
+    if not inputs.is_dir():
+        parser.error('Missing inputs directory')
+    try:
+        with tempfile.TemporaryDirectory(dir=output.parent) as folder:
+            image = assemble(build, inputs, Path(folder))
+            os.link(image, output)
+    except (OSError, ValueError, KeyError, apfs_vm.Failed, zipfile.BadZipFile, struct.error) as error:
+        parser.error(str(error))
+    print(f'{output}: private RAM boot only; do not flash or share')
+
+
+if __name__ == '__main__':
+    main()

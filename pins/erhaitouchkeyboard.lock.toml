@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+# Only tools/try-touch-keyboard uses this signed arm64e input palette.
+# Source: https://github.com/tangyang666/ErhaiTouchKeyboard/tree/52441a42c9135e677ca96f94050cf51507e4d27b
+
+[erhaitouchkeyboard]
+version = "0.16.0"
+url = "https://github.com/tangyang666/ErhaiTouchKeyboard/releases/download/v0.16.0/ErhaiTouchKeyboard-0.16.0.zip"
+filename = "ErhaiTouchKeyboard-0.16.0.zip"
+sha256 = "1f8e2ccd54dcdeca67901cbfb8c3870affc96e364105a70aaa329c26ddf5cb6a"
+cdhash = "ecd15df64e7e0b402a817a597cdca12c5d21c9bc"

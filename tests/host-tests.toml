@@ -1201,6 +1201,13 @@ paths = ["boot/stage0/", "tools/boot-hook.py", "boards/erhai/board.toml", "tests
 run = "python3 tests/boot/test_boot_hook.py"
 
 [[test]]
+name = "try-touch-keyboard"
+paths = ["tools/try-touch-keyboard", "pins/erhaitouchkeyboard.lock.toml", "tests/tools/test_try_touch_keyboard.py",
+         "tools/boot-hook.py", "tools/build-support/desktop.py", "tools/build-support/tablet.py", "tools/build-support/volumes.py",
+         "tools/build-support/utilities.py", "userland/osk/build.py", "image/trust_gate.py"]
+run = "python3 tests/tools/test_try_touch_keyboard.py"
+
+[[test]]
 name = "display"
 paths = ["drivers/soc/display/", "drivers/common/include/SurfacePixels.h", "drivers/common/include/Sm8750DpuOutput.h", "drivers/soc/frametrace/", "boards/erhai/board.toml", "boards/erhai/gop.toml", "userland/gop-shot/"]
 run = "bash drivers/soc/display/tests/run-host.sh"
