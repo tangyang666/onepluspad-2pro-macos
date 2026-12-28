@@ -2,6 +2,9 @@
 // Four-queue / two-pool Skywalk datapath for Sm8750AirLink (macOS 27.3.1 / 26C91).
 #include "Sm8750SkywalkQueues.h"
 
+#include "ApplePacketPool26C91.h"
+#include "Sm8750AirLinkState.h"
+
 #include <IOKit/IOEventSource.h>
 #include <IOKit/IOLib.h>
 #include <IOKit/IOWorkLoop.h>
@@ -10,10 +13,8 @@
 class IOSkywalkRxCompletionQueue;
 class IOSkywalkTxCompletionQueue;
 
-namespace {
-
 // 32-byte IOSkywalkPacketBufferPool::PoolOptions layout (26C91).
-struct PoolOptions {
+struct IOSkywalkPacketBufferPool::PoolOptions {
   uint32_t packets;
   uint32_t buffers;
   uint32_t capacity;
@@ -22,7 +23,11 @@ struct PoolOptions {
   uint32_t flags;
   uint64_t reserved;
 };
-static_assert(sizeof(PoolOptions) == 32u, "26C91 PoolOptions size");
+static_assert(sizeof(IOSkywalkPacketBufferPool::PoolOptions) == 32u, "26C91 PoolOptions size");
+
+namespace {
+
+using PoolOptions = IOSkywalkPacketBufferPool::PoolOptions;
 
 using SubmitAction = uint32_t (*)(OSObject *, IOSkywalkTxSubmissionQueue *, IOSkywalkPacket *const *, uint32_t, void *);
 using SupplyAction = uint32_t (*)(OSObject *, IOSkywalkRxSubmissionQueue *, IOSkywalkPacket *const *, uint32_t, void *);
@@ -81,6 +86,39 @@ constexpr uint32_t kEthHdrLen = 14u;
 
 }  // namespace
 
+// TX packet pool subclass matching AppleBCMWLANPCIeSkywalkPacketPool::allocatePacket (slot 41):
+// IO80211VirtualInterface::allocBpfResources() calls allocatePacket(&pkt, 0) without calling
+// prepareWithQueue() before setDataOffset(0) and sendToBpfTap()'s getDataVirtualAddress().
+class Sm8750SkywalkPacketPool : public IOSkywalkPacketBufferPool {
+  OSDeclareDefaultStructors(Sm8750SkywalkPacketPool)
+
+public:
+  static Sm8750SkywalkPacketPool *withName(const char *name, OSObject *owner, uint32_t packetType,
+                                           const PoolOptions *options)
+  {
+    auto *pool = new Sm8750SkywalkPacketPool;
+    if (!pool) return nullptr;
+    if (!pool->initWithName(name, owner, packetType, options)) {
+      pool->release();
+      return nullptr;
+    }
+    return pool;
+  }
+
+  using IOSkywalkPacketBufferPool::allocatePacket;
+
+  IOReturn allocatePacket(IOSkywalkPacket **packet, uint32_t options) override
+  {
+    return sm8750_airlink::allocatePreparedPacket<IOSkywalkPacket, IOEventSource>(
+        packet, kIOReturnSuccess,
+        [this, options](IOSkywalkPacket **out) {
+          return IOSkywalkPacketBufferPool::allocatePacket(out, options);
+        },
+        skywalkPreparePacket);
+  }
+};
+OSDefineMetaClassAndStructors(Sm8750SkywalkPacketPool, IOSkywalkPacketBufferPool)
+
 class Sm8750SkywalkEvents : public IOEventSource {
   OSDeclareDefaultStructors(Sm8750SkywalkEvents)
   Sm8750SkywalkQueues *port_ = nullptr;
@@ -121,9 +159,11 @@ IOReturn Sm8750SkywalkQueues::open(IOService *owner, IOWorkLoop *loop, SendFn se
   rx_ = static_cast<Frame *>(IOMallocZeroData(sizeof(Frame) * (kRxDepth + 1u)));
   events_ = new Sm8750SkywalkEvents;
 
+  static_assert(kCapacity >= sm8750_airlink::kMaxActionBodyBytes,
+                "TX pool buffer must hold maximum accepted AWDL action frame body at offset 0");
   const PoolOptions txOpts{kTxPoolCount, kTxPoolCount, kCapacity, 1u, kSegmentSize, 0u, 0u};
   const PoolOptions rxOpts{kRxPoolCount, kRxPoolCount, kCapacity, 1u, kSegmentSize, 0u, 0u};
-  txPool_ = skywalkMakePool("sm8750-awdl-tx", owner, 1u, &txOpts);
+  txPool_ = Sm8750SkywalkPacketPool::withName("sm8750-awdl-tx", owner, 1u, &txOpts);
   rxPool_ = skywalkMakePool("sm8750-awdl-rx", owner, 1u, &rxOpts);
 
   if (!rxLock_ || !rx_ || !events_ || !events_->init(owner, this) || !txPool_ || !rxPool_) {

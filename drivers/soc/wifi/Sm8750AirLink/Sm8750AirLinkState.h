@@ -1363,6 +1363,22 @@ struct ActionRxRing {
   }
 };
 
+// Prepare parameters for packets allocated via IOSkywalkPacketBufferPool::allocatePacket(packet, opts)
+// (slot 41), matching AppleBCMWLANPCIeSkywalkPacketPool::allocatePacket (queue=nullptr, dir=1, opts=0)
+// so IO80211VirtualInterface::allocBpfResources() receives a prepared _monitorPacket.
+constexpr uint32_t kBpfPacketPrepareDirection = 1u;
+constexpr uint32_t kBpfPacketPrepareOptions = 0u;
+
+template <typename Packet, typename Queue, typename AllocFn, typename PrepareFn>
+inline int allocatePreparedPacket(Packet **packet, int okStatus, AllocFn alloc, PrepareFn prepare)
+{
+  const int rc = alloc(packet);
+  if (rc != okStatus) return rc;
+  prepare(*packet, static_cast<Queue *>(nullptr),
+          kBpfPacketPrepareDirection, kBpfPacketPrepareOptions);
+  return okStatus;
+}
+
 // Event-driven Skywalk queue and BSD link transitions once awdl0 is BSD-attached.
 struct DatapathAction {
   bool enableQueues, disableQueues, reportLinkUp, reportLinkDown;

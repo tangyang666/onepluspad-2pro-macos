@@ -655,6 +655,61 @@ void testEthernetAndActionRxHelpers()
   assert(rcfg.master_channel == 6u && rcfg.bw_mhz == 20u);
 }
 
+void testAllocatePreparedPacket()
+{
+  struct FakeQueue {};
+  struct FakePacket {
+    bool prepared = false;
+    FakeQueue *queue = reinterpret_cast<FakeQueue *>(0x1);
+    uint32_t dir = 99u;
+    uint32_t opts = 99u;
+  };
+
+  constexpr int kOk = 0;
+
+  // Happy path: acquires packet and prepares with (nullptr, 1u, 0u).
+  {
+    FakePacket backing{};
+    FakePacket *pkt = nullptr;
+    const int rc = allocatePreparedPacket<FakePacket, FakeQueue>(
+        &pkt, kOk,
+        [&](FakePacket **out) {
+          *out = &backing;
+          return kOk;
+        },
+        [](FakePacket *p, FakeQueue *q, uint32_t dir, uint32_t opts) {
+          p->prepared = true;
+          p->queue = q;
+          p->dir = dir;
+          p->opts = opts;
+          return kOk;
+        });
+    assert(rc == kOk);
+    assert(pkt == &backing);
+    assert(backing.prepared);
+    assert(backing.queue == nullptr && backing.dir == 1u && backing.opts == 0u);
+  }
+
+  // Base allocation fails: prepare is not called and error status is propagated.
+  {
+    FakePacket *pkt = nullptr;
+    unsigned prepCalls = 0u;
+    const int rc = allocatePreparedPacket<FakePacket, FakeQueue>(
+        &pkt, kOk,
+        [](FakePacket **out) {
+          *out = nullptr;
+          return -3;
+        },
+        [&](FakePacket *, FakeQueue *, uint32_t, uint32_t) {
+          ++prepCalls;
+          return kOk;
+        });
+    assert(rc == -3);
+    assert(pkt == nullptr);
+    assert(prepCalls == 0u);
+  }
+}
+
 void testDatapathEventTransitions()
 {
   // After configureIfnet() before enable(): no queues or link.
@@ -718,6 +773,7 @@ int main()
   testAwdlControlIoctlsAndSyncTemplate();
   testPeerCacheCap();
   testEthernetAndActionRxHelpers();
+  testAllocatePreparedPacket();
   testDatapathEventTransitions();
   printf("airlink_state_host: PASS\n");
   return 0;
