@@ -49,6 +49,16 @@
       notify: "org.erhai.sm8750-rotated.prefs",
     },
     {
+      id: "double-tap-wake",
+      kind: "preference-toggle",
+      label: { en: "2-Tap Wake", "zh-Hans": "双击亮屏", "zh-Hant": "點兩下喚醒" },
+      symbol: "hand.tap",
+      domain: "org.erhai.sm8750-rotated",
+      key: "DoubleTapWakeDisabled",
+      invert: true,
+      notify: "org.erhai.sm8750-rotated.prefs",
+    },
+    {
       id: "torch",
       kind: "iokit-level",
       label: { en: "Flashlight", "zh-Hans": "手电筒", "zh-Hant": "手電筒" },
